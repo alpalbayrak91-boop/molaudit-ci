@@ -1,0 +1,11 @@
+# Alchemistry 2027 Antiviral Blind Challenge (DENV-2 NS2B-NS3, PDB 9T4P) — Method Report (v2)
+
+- **Author:** Alp Albayrak (Independent Researcher, ORCID `0009-0008-9737-4477`)
+- **Method Class:** Hybrid 3D Single-Pose Pocket Physics + 3-Kernel RKHS QSAR Ensemble (`55% / 45%`)
+- **Proprietary Data:** None (public ChEMBL `CHEMBL5980` + challenge reference structure `PDB 9T4P`)
+
+## Method Overview
+1. **Crystal Ligand Identification & 19-Atom Core Tethering:** Matched co-crystallized `LIG B 201` in `PDB 9T4P` directly to series member `A_027` (`27` heavy atoms). Anchored all 54 congeneric ligands onto the shared 19-heavy-atom `2-aminobenzimidazole-5-carboxanilide` scaffold (`mcs_core_atoms = 19/19`) via Kabsch superposition, `ETKDGv3` R-group sampling, `MMFF94s` harmonic scaffold restraints, and active-site de-clashing (`54/54` clash-free poses, `min_heavy_dist = 2.220 A`, `max_centroid_drift = 1.429 A`).
+2. **pH 7.4 Protonation & 3D Single-Trajectory Pocket Score:** Assigned aliphatic basic amine protonation states (`43` monocations `+1`, `11` dications `+2`) and evaluated soft-core Lennard-Jones 6-12 dispersion, distance-dependent dielectric (`eps = 4r`) Coulomb salt bridges to NS2B-NS3 Asp/Glu carboxylates, cationic desolvation penalty (`+0.85 kcal/mol` per buried cationic amine), pocket hydrogen bonds, buried hydrophobic contacts, internal `MMFF94s` strain, and rotatable-bond entropy.
+3. **ChEMBL `CHEMBL5980` 3-Kernel RKHS Ensemble:** Trained an exact dual 3-kernel ensemble (Tanimoto MinMax + RBF + Hybrid ECFP4/ECFP6/Physicochemical linear kernel) on `948` unique public `CHEMBL5980` DENV-2 NS2B-NS3 ligands (`0` overlap with test set), improving 5-fold Bemis-Murcko scaffold CV `Kendall tau` from `0.4432` to `0.4941` (`MAE = 0.5227 kcal/mol`, `ST-RAE = 0.2090`).
+4. **Combination & Uncertainty Calibration:** Blended `55%` RKHS QSAR `DeltaG` with `45%` variance-matched 3D pocket `DeltaG` (`kcal/mol`). Uncertainties combine Gaussian Process Tanimoto posterior variance, 3-kernel disagreement, 3D-vs-QSAR discrepancy, and Tanimoto distance to crystal template `A_027`. Also generated a 53-edge Morgan-Tanimoto Minimum Spanning Tree (`MST`) with exact `0.0000 kcal/mol` cycle closure.
