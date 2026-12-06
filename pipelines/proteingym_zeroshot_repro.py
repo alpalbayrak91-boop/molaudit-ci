@@ -212,7 +212,7 @@ def main():
     out_json = out_dir / "proteingym_zeroshot_repro_report.json"
     with open(out_json, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
-    teslim = Path("/home/alp/workspace/agent-hub/projects/biyoloji_kesif/teslim/proteingym_zeroshot_repro_report.json")
+    teslim = Path("./out/proteingym_zeroshot_repro_report.json")
     if teslim.parent.exists():
         with open(teslim, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2)

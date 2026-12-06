@@ -183,7 +183,7 @@ def self_test() -> dict:
                 tr_rows.append(rec)
             else:
                 te_rows.append({"SMILES": smi, "Molecule_Name": f"PHARE_{idx:04d}"})
-    res = run_phare_pipeline(pd.DataFrame(tr_rows), pd.DataFrame(te_rows), Path("/home/alp/workspace/agent-hub/projects/biyoloji_kesif/phare_bio_2027/out"))
+    res = run_phare_pipeline(pd.DataFrame(tr_rows), pd.DataFrame(te_rows), Path("./out"))
     res["self_test"] = "PASS"
     return res
 
@@ -192,7 +192,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--train", type=Path, default=None)
     ap.add_argument("--test", type=Path, default=None)
-    ap.add_argument("--out-dir", type=Path, default=Path("/home/alp/workspace/agent-hub/projects/biyoloji_kesif/phare_bio_2027/out"))
+    ap.add_argument("--out-dir", type=Path, default=Path("./out"))
     args = ap.parse_args()
     if args.train and args.test:
         tr = pd.read_parquet(args.train) if args.train.suffix == ".parquet" else pd.read_csv(args.train)
