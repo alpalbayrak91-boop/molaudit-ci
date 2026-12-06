@@ -18,7 +18,7 @@ except ImportError:
     if not whls:
         raise RuntimeError("Offline rdkit wheel not found under /kaggle/input")
     whl_dir = os.path.dirname(whls[0])
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "--no-index", f"--find-links={whl_dir}", "rdkit", "-q"])
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "--no-index", "--no-deps", f"--find-links={whl_dir}", "rdkit", "-q"])
     from rdkit import Chem, RDLogger
     from rdkit.Chem import Descriptors, rdFingerprintGenerator
 
