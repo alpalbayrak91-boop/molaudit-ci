@@ -225,6 +225,151 @@ class TestMolAuditFirstUserAndCLI(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertIn("molaudit-ci: error:", err)
 
+    def test_11_fe_blank_nan_and_multiple_empty_or_whitespace_ids_fail_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            csv_cases = [
+                ("single_blank.csv", "ligand_id,dg_pred,dg_unc\n,-8.5,0.4\nL2,-7.2,0.5\nL3,-9.1,0.3\n"),
+                ("multi_blank.csv", "ligand_id,dg_pred,dg_unc\n,-8.5,0.4\n,-7.2,0.5\nL3,-9.1,0.3\n"),
+                ("multi_ws.csv", 'ligand_id,dg_pred,dg_unc\n" ",-8.5,0.4\n"   ",-7.2,0.5\nL3,-9.1,0.3\n'),
+                ("literal_nan.csv", "ligand_id,dg_pred,dg_unc\nnan,-8.5,0.4\nNone,-7.2,0.5\nL3,-9.1,0.3\n"),
+            ]
+            for fname, content in csv_cases:
+                fpath = root / fname
+                fpath.write_text(content, encoding="utf-8")
+                rc, out, err = self._run_cli(["--fe-csv", str(fpath)])
+                self.assertEqual(rc, 1, f"{fname} should fail closed with RC=1; err={err}")
+                payload = json.loads(out)
+                self.assertFalse(payload["fe_audit"]["passed"], f"{fname} must report passed=False")
+
+        # Also test explicit object-dtype Series (pandas 2.x NaN/None behavior)
+        for bad_ids in ([np.nan, "L2", "L3"], [np.nan, None, "L3"], [" ", "   ", "L3"]):
+            df_obj = pd.DataFrame(
+                {
+                    "id": pd.Series(bad_ids, dtype=object),
+                    "dg": [-8.5, -7.2, -9.1],
+                    "unc": [0.4, 0.5, 0.3],
+                }
+            )
+            res = ma.audit_free_energy_submission(df_obj, "id", "dg", "unc")
+            self.assertFalse(res["passed"])
+
+    def test_12_gate2_invalid_pools_and_truth_schemas_fail_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            pools_p = root / "pools.json"
+            truth_p = root / "truth.json"
+
+            bad_schema_cases = [
+                ({"q1": [["A", 0.9], ["B", 0.5]]}, {"q1": "A"}, "Invalid pools schema"),
+                ({"q1": [{"id": "A", "score": 0.9}]}, {"q1": "A"}, "Invalid pools schema"),
+                ({"q1": "ABC"}, {"q1": "A"}, "Invalid pools schema"),
+                ({"q1": ["A", ""]}, {"q1": "A"}, "Invalid pools schema"),
+                ({"q1": ["A", "B"]}, {"q1": ["A"]}, "Invalid truth schema"),
+                ({"q1": ["A", "B"]}, {"other_query": "A"}, "share no common query IDs"),
+            ]
+            for pools_obj, truth_obj, expected_err in bad_schema_cases:
+                pools_p.write_text(json.dumps(pools_obj), encoding="utf-8")
+                truth_p.write_text(json.dumps(truth_obj), encoding="utf-8")
+                rc, out, err = self._run_cli(["--pools-json", str(pools_p), "--truth-json", str(truth_p)])
+                self.assertEqual(rc, 2, f"Expected RC=2 for {pools_obj}; got rc={rc}, out={out}")
+                self.assertEqual(out, "")
+                self.assertIn(expected_err, err)
+
+            # Valid string schema with zero truth matches across pools must fail audit (passed=False, RC=1)
+            pools_p.write_text(json.dumps({"q1": ["cand_x", "cand_y"], "q2": ["cand_z"]}), encoding="utf-8")
+            truth_p.write_text(json.dumps({"q1": "cand_a", "q2": "cand_b"}), encoding="utf-8")
+            rc_zero, out_zero, _ = self._run_cli(["--pools-json", str(pools_p), "--truth-json", str(truth_p)])
+            self.assertEqual(rc_zero, 1)
+            self.assertFalse(json.loads(out_zero)["ranking_bias_audit"]["passed"])
+
+    def test_13_pose_overflowed_or_truncated_atom_lines_fail_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            overflow_pdb = root / "overflow.pdb"
+            overflow_pdb.write_text(
+                "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C\n"
+                "HETATM    2  C1  LIG A 999    ********   0.000   0.000  1.00 20.00           C\n"
+                "HETATM    3  C2  LIG A 999       3.500   0.000   0.000  1.00 20.00           C\n",
+                encoding="utf-8",
+            )
+            rc_ov, out_ov, _ = self._run_cli(["--pose-archive", str(overflow_pdb)])
+            self.assertEqual(rc_ov, 1)
+            rep_ov = json.loads(out_ov)["pose_audit"]
+            self.assertFalse(rep_ov["passed"])
+            self.assertEqual(rep_ov["empty_or_invalid_count"], 1)
+
+            trunc_pdb = root / "truncated.pdb"
+            trunc_pdb.write_text(
+                "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C\n"
+                "HETATM    2  C1  LIG A 999       0.500   0.000\n"
+                "HETATM    3  C2  LIG A 999       3.500   0.000   0.000  1.00 20.00           C\n",
+                encoding="utf-8",
+            )
+            rc_tr, out_tr, _ = self._run_cli(["--pose-archive", str(trunc_pdb)])
+            self.assertEqual(rc_tr, 1)
+            rep_tr = json.loads(out_tr)["pose_audit"]
+            self.assertFalse(rep_tr["passed"])
+            self.assertEqual(rep_tr["empty_or_invalid_count"], 1)
+
+    def test_14_readme_minimal_examples_execute_end_to_end(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            pools_p = root / "pools.json"
+            truth_p = root / "truth.json"
+            pools_p.write_text(
+                json.dumps(
+                    {
+                        "Q1": ["cand_b", "cand_a", "cand_c"],
+                        "Q2": ["cand_d", "cand_e", "cand_f"],
+                        "Q3": ["cand_i", "cand_g", "cand_h"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            truth_p.write_text(json.dumps({"Q1": "cand_a", "Q2": "cand_f", "Q3": "cand_g"}), encoding="utf-8")
+
+            pose_p = root / "pose.pdb"
+            pose_p.write_text(
+                "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C\n"
+                "HETATM    2  C1  LIG A 999       3.500   0.000   0.000  1.00 20.00           C\n",
+                encoding="utf-8",
+            )
+
+            fe_p = root / "predictions.csv"
+            fe_p.write_text("ligand_id,dg_kcal,unc_kcal\nL1,-8.5,0.4\nL2,-9.2,0.5\nL3,-7.8,0.3\n", encoding="utf-8")
+            ed_p = root / "edges.csv"
+            ed_p.write_text("src,dst,ddg\nL1,L2,-0.7\nL2,L3,1.4\nL1,L3,0.7\n", encoding="utf-8")
+
+            grp_p = root / "env_predictions.csv"
+            grp_p.write_text(
+                "env,y_true,y_pred\n"
+                "E1,1.0,1.1\nE1,2.0,1.9\nE1,3.0,3.1\n"
+                "E2,1.2,1.1\nE2,2.1,2.2\nE2,3.2,3.0\n",
+                encoding="utf-8",
+            )
+
+            rc, out, err = self._run_cli(
+                [
+                    "--pools-json",
+                    str(pools_p),
+                    "--truth-json",
+                    str(truth_p),
+                    "--pose-archive",
+                    str(pose_p),
+                    "--fe-csv",
+                    str(fe_p),
+                    "--edges-csv",
+                    str(ed_p),
+                    "--grouped-csv",
+                    str(grp_p),
+                ]
+            )
+            self.assertEqual(rc, 0, err)
+            report = json.loads(out)
+            for key in ("ranking_bias_audit", "pose_audit", "fe_audit", "grouped_variance_audit"):
+                self.assertTrue(report[key]["passed"], f"{key} failed: {report[key]}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

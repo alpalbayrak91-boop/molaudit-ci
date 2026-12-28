@@ -24,6 +24,7 @@ import pandas as pd
 __version__ = "1.0.1"
 
 _RDKIT_CACHE: tuple[Any, Any, Any, Any, Any] | None = None
+_BAD_ID_TOKENS = {"", "nan", "none", "null", "<na>"}
 
 
 def _load_rdkit() -> tuple[Any, Any, Any, Any, Any]:
@@ -140,6 +141,53 @@ def audit_chemical_split_leakage(
     }
 
 
+def _validate_ranking_bias_inputs(
+    pools: dict[str, list[str]],
+    truth_map: dict[str, str],
+    k_cutoff: int,
+    n_perms: int,
+) -> None:
+    if not isinstance(pools, dict) or not pools:
+        raise ValueError(
+            "Invalid pools schema: expected a non-empty JSON object mapping query_id -> list of candidate ID strings "
+            '(e.g. {"q1": ["cand_a", "cand_b"]}).'
+        )
+    if not isinstance(truth_map, dict) or not truth_map:
+        raise ValueError(
+            "Invalid truth schema: expected a non-empty JSON object mapping query_id -> true candidate ID string "
+            '(e.g. {"q1": "cand_a"}).'
+        )
+    if k_cutoff < 1 or n_perms < 1:
+        raise ValueError(f"k_cutoff ({k_cutoff}) and n_perms ({n_perms}) must both be >= 1.")
+
+    for qid, cands in pools.items():
+        if not isinstance(qid, str) or not qid.strip():
+            raise ValueError(f"Invalid pools query key {qid!r}: query IDs must be non-empty strings.")
+        if not isinstance(cands, (list, tuple)):
+            raise ValueError(
+                f"Invalid pools schema for query {qid!r}: expected list of candidate ID strings, "
+                f"got {type(cands).__name__}."
+            )
+        for item in cands:
+            if not isinstance(item, str) or not item.strip():
+                raise ValueError(
+                    f"Invalid pools schema for query {qid!r}: candidate entries must be non-empty ID strings "
+                    f"(not [id, score] pairs or objects), got {item!r} ({type(item).__name__})."
+                )
+
+    for qid, true_id in truth_map.items():
+        if not isinstance(qid, str) or not qid.strip():
+            raise ValueError(f"Invalid truth query key {qid!r}: query IDs must be non-empty strings.")
+        if not isinstance(true_id, str) or not true_id.strip():
+            raise ValueError(
+                f"Invalid truth schema for query {qid!r}: expected non-empty candidate ID string, "
+                f"got {true_id!r} ({type(true_id).__name__})."
+            )
+
+    if set(truth_map.keys()).isdisjoint(pools.keys()):
+        raise ValueError("Invalid Gate 2 inputs: pools and truth share no common query IDs.")
+
+
 def audit_candidate_pool_ranking_bias(
     pools: dict[str, list[str]],
     truth_map: dict[str, str],
@@ -148,16 +196,7 @@ def audit_candidate_pool_ranking_bias(
     seed: int = 42,
 ) -> dict[str, Any]:
     """Gate 2: Detect ordering / lexicographical tie-break inflation in candidate pools."""
-    if not truth_map or n_perms < 1:
-        return {
-            "gate": "candidate_pool_ranking_bias",
-            "passed": False,
-            "as_ordered_mrr": 0.0,
-            "unbiased_permuted_mrr_mean": 0.0,
-            "unbiased_permuted_mrr_std": 0.0,
-            "ordering_inflation_delta": 0.0,
-            "z_score": 0.0,
-        }
+    _validate_ranking_bias_inputs(pools, truth_map, k_cutoff=k_cutoff, n_perms=n_perms)
 
     def _mrr(order_map: dict[str, list[str]]) -> float:
         rrs = []
@@ -186,9 +225,10 @@ def audit_candidate_pool_ranking_bias(
     sd = float(np.std(perm_mrrs, ddof=1)) if len(perm_mrrs) > 1 else 0.0
     inflation = as_is_mrr - mu
     z_score = inflation / max(sd, 1e-6)
+    any_hit = any(true_id in pools.get(qid, ()) for qid, true_id in truth_map.items())
     return {
         "gate": "candidate_pool_ranking_bias",
-        "passed": bool(abs(inflation) <= max(0.015, 2.5 * sd)),
+        "passed": bool(any_hit and abs(inflation) <= max(0.015, 2.5 * sd)),
         "as_ordered_mrr": round(as_is_mrr, 4),
         "unbiased_permuted_mrr_mean": round(mu, 4),
         "unbiased_permuted_mrr_std": round(sd, 4),
@@ -198,25 +238,32 @@ def audit_candidate_pool_ranking_bias(
 
 
 def _parse_pdb_coords(pdb_text: str) -> tuple[np.ndarray, np.ndarray]:
-    prot_xyz, lig_xyz = [], []
+    prot_xyz: list[list[float]] = []
+    lig_xyz: list[list[float]] = []
+    bad_sentinel = (
+        np.full((1, 3), np.nan, dtype=np.float64),
+        np.full((1, 3), np.nan, dtype=np.float64),
+    )
     for line in pdb_text.splitlines():
         if not (line.startswith("ATOM  ") or line.startswith("HETATM")):
             continue
         if len(line) < 54:
-            continue
+            return bad_sentinel
         resname = line[17:20].strip()
         elem_col = line[76:78].strip().upper() if len(line) >= 78 else ""
         atom_col = line[12:16].strip().lstrip("0123456789").upper()
         if not elem_col and not atom_col:
-            continue
+            return bad_sentinel
+        try:
+            xyz = [float(line[30:38]), float(line[38:46]), float(line[46:54])]
+        except ValueError:
+            return bad_sentinel
+        if not np.isfinite(xyz).all():
+            return bad_sentinel
         elem = elem_col or atom_col[0]
         if elem == "H":
             continue
         if resname in ("HOH", "WAT", "ZN", "NA", "CL", "MG", "SO4", "DMS", "EDO"):
-            continue
-        try:
-            xyz = [float(line[30:38]), float(line[38:46]), float(line[46:54])]
-        except ValueError:
             continue
         if line.startswith("ATOM  "):
             prot_xyz.append(xyz)
@@ -322,8 +369,14 @@ def audit_free_energy_submission(
 
     vals = pd.to_numeric(pred_df[val_col], errors="coerce").to_numpy(dtype=np.float64)
     uncs = pd.to_numeric(pred_df[unc_col], errors="coerce").to_numpy(dtype=np.float64)
-    ids = pred_df[id_col].astype(str)
-    unique_ids_ok = bool(not ids.isna().any() and ids.nunique() == len(pred_df))
+    raw_ids = pred_df[id_col]
+    missing_id = bool(raw_ids.isna().any())
+    stripped_ids = ["" if pd.isna(v) else str(v).strip() for v in raw_ids.tolist()]
+    unique_ids_ok = bool(
+        not missing_id
+        and all(s.lower() not in _BAD_ID_TOKENS for s in stripped_ids)
+        and len(set(stripped_ids)) == len(pred_df)
+    )
     finite_ok = bool(np.isfinite(vals).all() and np.isfinite(uncs).all())
     pos_unc_ok = bool((uncs > 0.0).all()) if finite_ok else False
     range_ok = bool(((vals >= -18.0) & (vals <= -2.0)).all()) if finite_ok else False
@@ -337,15 +390,18 @@ def audit_free_energy_submission(
             cycle_ok = False
             cycle_max_err = None
         elif len(edges_df) > 0:
-            id_to_dg = dict(zip(ids, vals))
+            id_to_dg = dict(zip(stripped_ids, vals))
             ddg_vals = pd.to_numeric(edges_df[ddg_col], errors="coerce").to_numpy(dtype=np.float64)
             errs: list[float] = []
             for idx, (_, r) in enumerate(edges_df.iterrows()):
-                a = str(r.iloc[0])
-                b = str(r.iloc[1])
+                raw_a, raw_b = r.iloc[0], r.iloc[1]
+                a = "" if pd.isna(raw_a) else str(raw_a).strip()
+                b = "" if pd.isna(raw_b) else str(raw_b).strip()
                 ddg = float(ddg_vals[idx])
                 if (
-                    a not in id_to_dg
+                    a.lower() in _BAD_ID_TOKENS
+                    or b.lower() in _BAD_ID_TOKENS
+                    or a not in id_to_dg
                     or b not in id_to_dg
                     or not np.isfinite(ddg)
                     or not np.isfinite(id_to_dg[a])
@@ -504,8 +560,8 @@ def run_cli(argv: list[str] | None = None) -> int:
     ap.add_argument("--tanimoto-thresh", type=float, default=0.85, help="Gate 1: ECFP4 Tanimoto threshold")
 
     # Gate 2: Candidate-pool ranking bias
-    ap.add_argument("--pools-json", type=Path, help="Gate 2: JSON mapping query_id -> ordered candidate list")
-    ap.add_argument("--truth-json", type=Path, help="Gate 2: JSON mapping query_id -> true candidate id")
+    ap.add_argument("--pools-json", type=Path, help="Gate 2: JSON mapping query_id -> ordered candidate ID list")
+    ap.add_argument("--truth-json", type=Path, help="Gate 2: JSON mapping query_id -> true candidate ID string")
     ap.add_argument("--k-cutoff", type=int, default=25, help="Gate 2: top-K MRR cutoff")
     ap.add_argument("--n-perms", type=int, default=20, help="Gate 2: permutation count")
     ap.add_argument("--seed", type=int, default=42, help="Gate 2: RNG seed")
