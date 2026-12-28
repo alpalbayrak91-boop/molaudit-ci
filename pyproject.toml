@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "molaudit-ci"
+version = "1.0.1"
+description = "Deterministic scientific benchmark leakage, ranking-bias, 3D pose geometry, free-energy cycle-closure, and grouped variance CI auditor."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Alp Albayrak" }]
+dependencies = [
+    "numpy>=1.24",
+    "pandas>=2.0",
+]
+keywords = [
+    "cheminformatics",
+    "benchmark-auditing",
+    "free-energy",
+    "protein-ligand",
+    "reproducibility",
+    "ci",
+]
+
+[project.optional-dependencies]
+chem = ["rdkit>=2023.9.1"]
+
+[project.urls]
+Repository = "https://github.com/alpalbayrak91-boop/molaudit-ci"
+
+[project.scripts]
+molaudit-ci = "molaudit_ci:main"
+molaudit = "molaudit_ci:main"
+
+[tool.setuptools]
+packages = []
+py-modules = ["molaudit_ci"]
