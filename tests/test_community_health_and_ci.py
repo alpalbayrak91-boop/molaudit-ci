@@ -6,6 +6,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 REQUIRED = [
     "README.md",
     "LICENSE",
+    "pyproject.toml",
     "CODE_OF_CONDUCT.md",
     "CONTRIBUTING.md",
     ".github/ISSUE_TEMPLATE.md",
@@ -14,6 +15,7 @@ REQUIRED = [
     ".github/PULL_REQUEST_TEMPLATE.md",
     ".github/workflows/ci.yml",
 ]
+
 
 class TestMolAuditCommunityHealthAndCI(unittest.TestCase):
     def test_01_required_files_exist(self):
@@ -25,9 +27,11 @@ class TestMolAuditCommunityHealthAndCI(unittest.TestCase):
         self.assertEqual(offenders, [], f"Forbidden 0x24 byte in: {offenders}")
 
     def test_03_zero_bare_assert_in_verifier(self):
-        tree = ast.parse(pathlib.Path(__file__).read_text(encoding="utf-8"))
-        asserts = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Assert)]
-        self.assertEqual(asserts, [])
+        for test_file in sorted((REPO_ROOT / "tests").glob("test_*.py")):
+            tree = ast.parse(test_file.read_text(encoding="utf-8"))
+            asserts = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Assert)]
+            self.assertEqual(asserts, [], f"Bare assert in {test_file.name}: {asserts}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
