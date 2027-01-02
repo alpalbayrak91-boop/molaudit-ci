@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use MolAudit-CI in benchmark evaluation or scientific CI, please cite this software."
+title: "MolAudit-CI: Deterministic Scientific Benchmark Leakage, Ranking-Bias, Pose Geometry, and Free-Energy Auditor"
+type: software
+authors:
+  - family-names: Albayrak
+    given-names: Alp
+    orcid: "https://orcid.org/0009-0008-9737-4477"
+    affiliation: "AlpLab (Independent Research Lab, Istanbul)"
+repository-code: "https://github.com/alpalbayrak91-boop/molaudit-ci"
+license: MIT
+version: "1.0.1"
+date-released: "2027-01-01"
+keywords:
+  - cheminformatics
+  - benchmark-auditing
+  - data-leakage
+  - drug-discovery
+  - reproducibility

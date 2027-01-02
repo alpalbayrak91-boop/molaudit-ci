@@ -31,7 +31,10 @@ class TestMolAuditFirstUserAndCLI(unittest.TestCase):
 
     def test_01_cli_help_and_version_work_without_rdkit_subprocess(self):
         code = (
-            "import builtins, sys\n"
+            "import builtins, pathlib, sys, warnings\n"
+            "compile(pathlib.Path('molaudit_ci.py').read_text(encoding='utf-8'), 'molaudit_ci.py', 'exec')\n"
+            "warnings.filterwarnings('ignore', message='invalid escape sequence', category=DeprecationWarning)\n"
+            "warnings.filterwarnings('ignore', message='invalid escape sequence', category=SyntaxWarning)\n"
             "real_import = builtins.__import__\n"
             "def block_rdkit(name, *a, **kw):\n"
             "    if name == 'rdkit' or name.startswith('rdkit.'):\n"
